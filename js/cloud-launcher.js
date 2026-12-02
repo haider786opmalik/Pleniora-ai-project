@@ -1,5 +1,5 @@
 (async()=>{
- const note=document.getElementById('cloudStatus'),KEY='rida_fabrics_pro_v3',PROFILE='rida_offline_profile_v1',PENDING='rida_pending_sync_v1';
+ const note=document.getElementById('cloudStatus'),KEY='rida_fabrics_pro_v3',PROFILE='rida_offline_profile_v1',LEGACY_PENDING='rida_pending_sync_v1';let PENDING=LEGACY_PENDING;
  const load=src=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>reject(new Error(src+' failed to load'));document.body.appendChild(s)});
  if(new URLSearchParams(location.search).get('offline')==='1'||window.Capacitor?.isNativePlatform?.()){
   try{window.RIDA_OFFLINE_MODE=true;document.body.dataset.offlineMode='true';if('serviceWorker'in navigator)navigator.serviceWorker.register('service-worker.js').catch(()=>{});document.body.classList.remove('is-booting');if(note)note.textContent='Offline workspace · this device only';if(window.Capacitor?.isNativePlatform?.()&&!localStorage.getItem('rida_fabrics_offline_v1')){const prior=localStorage.getItem('rida_fabrics_pro_v3');if(prior)localStorage.setItem('rida_fabrics_offline_v1',prior)}await load('js/app.js');await load('js/advanced.js');await load('js/shopkeeper.js');await load('js/product-fields.js');await load('js/fabric-sales.js?v=20261115-shopkeeper-option-boxes-v3');await load('js/daily-reports.js');await load('js/industry.js');await load('js/assistant.js');document.querySelector('.logout')?.remove();document.querySelector('.top-actions a[href="account.html"]')?.remove();document.querySelectorAll('.top-actions a[href="starter-guide.html"]').forEach(x=>x.textContent='Offline guide');window.logout=()=>toast('Offline workspace has no sign-in. Keep this phone locked and export regular backups.');const startTour=()=>{const tour=document.createElement('script');tour.src='js/onboarding.js';document.body.appendChild(tour)};startTour();return}catch(error){document.body.classList.remove('is-booting');if(note)note.textContent='Could not load the offline workspace: '+(error.message||'check the cached app files');return}
@@ -13,10 +13,10 @@
   let user,data,isOffline=false;
   try{
    const auth=await fetch('/api/me');if(auth.status===401){location.replace('/login.html?return=%2Fapp.html');return}if(!auth.ok)throw Error('Could not verify your account');
-   ({user}=await auth.json());if(!user.access){location.replace('/account.html');return}
+   ({user}=await auth.json());if(!user.access){location.replace('/account.html');return}const priorPending=localStorage.getItem(LEGACY_PENDING);PENDING=`rida_pending_sync_v1:${user.id}`;if(priorPending&&!user.adminView&&offlineProfile()?.id===user.id&&!localStorage.getItem(PENDING))localStorage.setItem(PENDING,priorPending);window.RIDA_STORAGE_KEY=user.adminView?`${KEY}:admin-view:${user.id}`:KEY;
    const response=await fetch('/api/data');if(!response.ok)throw Error('Could not load your business data');({data}=await response.json());
    const pending=localStorage.getItem(PENDING);if(pending){try{data=JSON.parse(pending);const sync=await fetch('/api/data',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({data})});if(sync.ok)localStorage.removeItem(PENDING);else throw Error('Pending offline changes could not sync')}catch(e){localStorage.setItem(PENDING,JSON.stringify(data));renderStatus('Offline changes are saved on this device; sync is pending.')}}
-   localStorage.setItem(PROFILE,JSON.stringify({id:user.id,name:user.name,email:user.email,businessName:user.businessName,businessType:user.businessType,modules:user.modules,trialEndsAt:user.trialEndsAt,subscriptionStatus:user.subscriptionStatus,freeAccessMode:user.freeAccessMode,freeAccessUntil:user.freeAccessUntil}));
+   if(!user.adminView)localStorage.setItem(PROFILE,JSON.stringify({id:user.id,name:user.name,email:user.email,businessName:user.businessName,businessType:user.businessType,modules:user.modules,trialEndsAt:user.trialEndsAt,subscriptionStatus:user.subscriptionStatus,freeAccessMode:user.freeAccessMode,freeAccessUntil:user.freeAccessUntil}));
   }catch(error){
    isOffline=true;user=offlineProfile();try{data=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
    if(!user||!data){document.body.classList.remove('is-booting');renderStatus('Connect to the internet and sign in once to enable offline use.');return}
@@ -51,11 +51,11 @@
    })().finally(()=>{syncing=null});
    return syncing
   }
-  const original=Storage.prototype.setItem;
+  if(user.adminView){const banner=document.getElementById('adminViewBanner');if(banner){banner.hidden=false;banner.querySelector('[data-admin-view-name]').textContent=user.businessName||'business account'}}window.exitAdminView=async button=>{if(button)button.disabled=true;try{await fetch('/api/platform/tenants/exit',{method:'POST'});location.href='/platform-admin.html'}catch{if(button)button.disabled=false;renderStatus('Could not return to Super Admin. Please refresh and try again.')}};const original=Storage.prototype.setItem;
   Storage.prototype.setItem=function(k,v){original.call(this,k,v);if(k===KEY){try{localStorage.setItem(PENDING,v)}catch(error){renderStatus('Could not save the offline sync copy. Download a backup and free device storage.');throw error}clearTimeout(timer);timer=setTimeout(()=>{if(online())syncLocal();else renderStatus('Offline · changes saved on this device.')},500)}};
   window.addEventListener('online',()=>{renderStatus(`Connected · syncing ${user.businessName}…`);syncLocal()});window.addEventListener('offline',()=>renderStatus('Offline · changes saved on this device.'));
   window.setInterval(()=>{if(online()&&localStorage.getItem(PENDING))syncLocal()},30000);
-  document.body.classList.remove('is-booting');await load('js/app.js');await load('js/advanced.js');
+  document.body.classList.remove('is-booting');await load('js/app.js?v=20261202-super-admin-view');await load('js/advanced.js');
   const activeBusiness=data.businesses.find(b=>b.id===data.currentBusiness),isClothing=/clothing|fabric|fashion|apparel/i.test(activeBusiness?.type||user.businessType||'');const allowed=new Set(user.modules||[]);
   document.getElementById('shopkeeperNav')?.remove();if(isClothing){allowed.add('shopkeeper');allowed.add('shopkeeperManagement');allowed.add('shopkeeperLedger')}if(!isClothing){document.getElementById('posModeShopkeeper')?.remove()}
   document.querySelectorAll('#mainNav button[data-page]').forEach(button=>{if(!allowed.has(button.dataset.page))button.remove()});
